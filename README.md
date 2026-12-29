@@ -3,7 +3,7 @@
 </p>
 
 <p align="center">
-  <b>Computer Science undergraduate at IIIT Sri City.</b><br>
+  <b>Artificial Intelligence undergraduate at IIIT Sri City.</b><br>
   I build applied machine learning models and the web applications that carry them —<br>
   often alongside small hackathon teams.
 </p>
