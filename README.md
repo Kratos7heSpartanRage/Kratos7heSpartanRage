@@ -10,12 +10,11 @@
 
 ### `> whoami`
 
+- **Education** — Indian Institute of Information Technology, Sri City (`CGPA 9.06`).
 - **Building** — Applied AI/ML & full-stack systems (multi-agent workflows, optimization, crisp React/Next.js UIs).
 - **Currently exploring** — Conformal prediction, mathematical optimization, and grounded LLM guardrails.
 - **Ask me about** — `Python`, `FastAPI`, `Django`, `React` / `Next.js`, and shipping under hackathon deadlines.
 - **Setup** — Dark Dracula terminal, WSL2, and way too much caffeine.
-
-> *Edit college / degree / personal intro lines right here whenever you'd like.*
 
 ---
 
@@ -76,10 +75,10 @@ Uncomment this section whenever you're ready to showcase standout projects!
   <a href="https://github.com/Kratos7heSpartanRage">
     <img src="https://img.shields.io/badge/GitHub-282a36?style=for-the-badge&logo=github&logoColor=f8f8f2" alt="GitHub" />
   </a>
-  <a href="https://linkedin.com/in/YOUR_LINKEDIN_USERNAME">
+  <a href="https://www.linkedin.com/in/mayank-kumar-055258324">
     <img src="https://img.shields.io/badge/LinkedIn-282a36?style=for-the-badge&logo=linkedin&logoColor=8be9fd" alt="LinkedIn" />
   </a>
-  <a href="mailto:YOUR_EMAIL@example.com">
+  <a href="mailto:mayankkumar.prof@gmail.com">
     <img src="https://img.shields.io/badge/Email-282a36?style=for-the-badge&logo=gmail&logoColor=ff5555" alt="Email" />
   </a>
 </p>

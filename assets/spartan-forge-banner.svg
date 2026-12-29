@@ -52,7 +52,7 @@
   <circle cx="661" cy="19.5" r="3.5" fill="#ff6e40">
     <animate attributeName="opacity" values="1;0.35;1" dur="2.1s" repeatCount="indefinite"/>
   </circle>
-  <text x="673" y="23.5" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="10.5" font-weight="600" fill="#f8f8f2" letter-spacing="0.4">FORGE ACTIVE · 18 PUBLIC REPOS</text>
+  <text x="673" y="23.5" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="10.5" font-weight="600" fill="#f8f8f2" letter-spacing="0.4">FORGE ACTIVE · 19 PUBLIC REPOS</text>
 
   <!-- Animated rising embers -->
   <g>
@@ -96,7 +96,7 @@
     <text x="0" y="0" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="12.5" fill="#bd93f9" font-weight="600">$ whoami</text>
     <text x="0" y="42" font-family="ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, sans-serif" font-size="40" font-weight="800" letter-spacing="1.4" fill="#f8f8f2">MAYANK KUMAR</text>
     <text x="0" y="72" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="14" fill="#ffb86c">“Bringing Spartan rage to open source.”</text>
-    <text x="0" y="100" font-family="ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, sans-serif" font-size="13.5" fill="#8be9fd" letter-spacing="0.4">AI/ML · Full-Stack Systems · Hackathon Builder</text>
+    <text x="0" y="100" font-family="ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, sans-serif" font-size="13.5" fill="#8be9fd" letter-spacing="0.4">IIIT Sri City · CGPA 9.06 · AI/ML &amp; Full-Stack Systems</text>
   </g>
 
   <!-- Glowing forge horizon line -->
