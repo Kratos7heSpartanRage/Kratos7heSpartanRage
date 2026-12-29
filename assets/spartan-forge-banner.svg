@@ -52,7 +52,7 @@
   <circle cx="661" cy="19.5" r="3.5" fill="#ff6e40">
     <animate attributeName="opacity" values="1;0.35;1" dur="2.1s" repeatCount="indefinite"/>
   </circle>
-  <text x="673" y="23.5" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="10.5" font-weight="600" fill="#f8f8f2" letter-spacing="0.4">FORGE ACTIVE · 19 PUBLIC REPOS</text>
+  <text x="673" y="23.5" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="10.5" font-weight="600" fill="#f8f8f2" letter-spacing="0.4">FORGE ACTIVE · 137 COMMITS / YR</text>
 
   <!-- Animated rising embers -->
   <g>
