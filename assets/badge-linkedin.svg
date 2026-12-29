@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="80" height="20" role="img" aria-label="LinkedIn">
+  <title>LinkedIn</title>
+  <rect width="80" height="20" fill="#241a15"/>
+  <!-- Crisp LinkedIn mark matching shields.io flat-square 14px icon box -->
+  <g transform="translate(6, 3)" fill="#e08754">
+    <path d="M1.2 0A1.2 1.2 0 0 0 0 1.2v11.6A1.2 1.2 0 0 0 1.2 14h11.6a1.2 1.2 0 0 0 1.2-1.2V1.2A1.2 1.2 0 0 0 12.8 0H1.2zm2.95 5.25v6.6H2.08v-6.6h2.07zm.14-1.93c0 .6-.45 1.08-1.17 1.08h-.01c-.7 0-1.15-.48-1.15-1.08 0-.61.46-1.08 1.17-1.08s1.15.47 1.16 1.08zM5.3 11.85c.03-.56 0-6.6 0-6.6h2.07v.93h-.01c.28-.42.77-1.04 1.88-1.04 1.37 0 2.4.9 2.4 2.83v3.88H9.57V8.24c0-.9-.32-1.52-1.13-1.52-.62 0-.98.42-1.14.82-.06.14-.07.34-.07.54v3.77H5.3z"/>
+  </g>
+  <text x="50" y="14" text-anchor="middle" fill="#fff" font-family="Verdana,Geneva,DejaVu Sans,sans-serif" font-size="11" textLength="47" lengthAdjust="spacingAndGlyphs">LinkedIn</text>
+</svg>

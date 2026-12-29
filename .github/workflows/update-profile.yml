@@ -11,7 +11,7 @@ permissions:
 
 jobs:
   generate:
-    name: Refresh Header, Spears & Stats
+    name: Refresh Header, Spears & Snake
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -24,6 +24,14 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: python scripts/generate_svgs.py
+
+      - name: Generate Contribution Snake (Terracotta Dark & Light)
+        uses: Platane/snk/svg-only@v3
+        with:
+          github_user_name: ${{ github.repository_owner }}
+          outputs: |
+            assets/github-snake.svg?color_snake=#a64b26&color_dots=#f2e8dc,#e4cbb3,#d69c74,#c4683e,#8c3c1e
+            assets/github-snake-dark.svg?palette=github-dark&color_snake=#e08754&color_dots=#241a15,#4a3529,#7d4a31,#b8623b,#e8925d
 
       - name: Commit updated assets
         run: |
