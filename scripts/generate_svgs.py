@@ -1,17 +1,20 @@
-"""Generate Dracula Terminal × Spartan Forge animated SVGs from live GitHub data.
+"""Generate Greek pottery / Spartan red-figure SVG assets from live profile data.
 
 Zero third-party dependencies (Python 3.11+ stdlib only).
-Uses GITHUB_TOKEN (if provided by GitHub Actions) for full GraphQL contribution
-history, and falls back gracefully to GitHub's public REST API when run locally.
+- Fetches GitHub stats via GraphQL (when GITHUB_TOKEN is available, e.g. in
+  GitHub Actions) and public REST.
+- Fetches LeetCode solved counts via LeetCode's public GraphQL endpoint.
+- Falls back to the last synced snapshot in data/stats.json when run locally
+  without a GitHub token, so real contribution data is never replaced by fake waves.
 """
 
 from __future__ import annotations
 
+import datetime as dt
 import html
 import json
 import math
 import os
-import random
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -19,36 +22,20 @@ from typing import Any
 
 ROOT = Path(__file__).resolve().parent.parent
 PROFILE_PATH = ROOT / "profile.json"
+STATS_CACHE_PATH = ROOT / "data" / "stats.json"
 ASSETS_DIR = ROOT / "assets"
 
-# Dracula × Spartan Forge palette
+# Attic red-figure pottery palette (matte, restrained, readable on dark & light GitHub)
 PALETTE = {
-    "bg_deep": "#14151c",
-    "bg": "#1e1f29",
-    "panel": "#282a36",
-    "border": "#44475a",
-    "fg": "#f8f8f2",
-    "comment": "#6272a4",
-    "purple": "#bd93f9",
-    "pink": "#ff79c6",
-    "cyan": "#8be9fd",
-    "green": "#50fa7b",
-    "amber": "#ffb86c",
-    "crimson": "#ff5555",
-    "ember": "#ff6e40",
-}
-
-LANG_COLORS = {
-    "Python": "#8be9fd",
-    "TypeScript": "#bd93f9",
-    "JavaScript": "#ffb86c",
-    "Jupyter Notebook": "#ff6e40",
-    "HTML": "#ff5555",
-    "CSS": "#ff79c6",
-    "Shell": "#50fa7b",
-    "Go": "#8be9fd",
-    "C++": "#ff79c6",
-    "C": "#6272a4",
+    "slip": "#1a1310",          # deep black-glaze background
+    "slip_warm": "#241a15",     # subtle kiln panel fill
+    "rim": "#5c4434",           # bronze vessel border
+    "umber": "#3d2f27",         # quiet resting rule / zero-week stub
+    "ochre": "#a88f76",         # muted clay secondary text
+    "cream": "#efe1c8",         # warm parchment primary text
+    "clay": "#c86d44",          # fired Attic terracotta
+    "clay_bright": "#e08754",   # highlight red-figure clay
+    "bronze": "#b58b5b",        # aged shield rim bronze
 }
 
 
@@ -57,65 +44,58 @@ def _http_json(
     *,
     method: str = "GET",
     payload: dict[str, Any] | None = None,
-    token: str | None = None,
+    headers: dict[str, str] | None = None,
 ) -> dict[str, Any] | list[Any]:
-    headers = {
-        "User-Agent": "Kratos7heSpartanRage-Profile-Generator/1.0",
-        "Accept": "application/vnd.github+json",
+    req_headers = {
+        "User-Agent": "Kratos7heSpartanRage-Profile-Generator/2.0",
+        "Accept": "application/json",
     }
-    if token:
-        headers["Authorization"] = f"Bearer {token}"
+    if headers:
+        req_headers.update(headers)
     data = None
     if payload is not None:
         data = json.dumps(payload).encode("utf-8")
-        headers["Content-Type"] = "application/json"
-    req = urllib.request.Request(url, data=data, headers=headers, method=method)
+        req_headers.setdefault("Content-Type", "application/json")
+    req = urllib.request.Request(url, data=data, headers=req_headers, method=method)
     with urllib.request.urlopen(req, timeout=15) as resp:
         return json.loads(resp.read().decode("utf-8"))
 
 
-def fetch_github_stats(username: str) -> dict[str, Any]:
-    """Fetch live GitHub stats via GraphQL (with token) or public REST fallback."""
-    token = os.getenv("GITHUB_TOKEN") or os.getenv("GH_TOKEN")
-    stats: dict[str, Any] = {
-        "public_repos": 18,
-        "followers": 9,
-        "stars": 1,
+def load_cached_stats() -> dict[str, Any]:
+    if STATS_CACHE_PATH.exists():
+        try:
+            return json.loads(STATS_CACHE_PATH.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            pass
+    return {
+        "updated_at": dt.date.today().isoformat(),
+        "github_source": "empty",
+        "public_repos": 0,
+        "followers": 0,
         "contributions_year": 0,
-        "active_streak": 0,
-        "weekly_series": [],
-        "languages": [("Python", 71), ("JavaScript", 15), ("Jupyter Notebook", 14)],
-        "source": "fallback",
+        "weekly_series": [0] * 52,
+        "leetcode_solved": 0,
+        "leetcode_easy": 0,
+        "leetcode_medium": 0,
+        "leetcode_hard": 0,
     }
 
-    # Public REST user + repos
+
+def fetch_github_stats(username: str, stats: dict[str, Any]) -> dict[str, Any]:
+    token = os.getenv("GITHUB_TOKEN") or os.getenv("GH_TOKEN")
+    gh_headers: dict[str, str] = {"Accept": "application/vnd.github+json"}
+    if token:
+        gh_headers["Authorization"] = f"Bearer {token}"
+
     try:
-        user = _http_json(f"https://api.github.com/users/{username}", token=token)
+        user = _http_json(f"https://api.github.com/users/{username}", headers=gh_headers)
         if isinstance(user, dict):
             stats["public_repos"] = int(user.get("public_repos", stats["public_repos"]))
             stats["followers"] = int(user.get("followers", stats["followers"]))
-            stats["source"] = "github_rest"
-
-        repos = _http_json(
-            f"https://api.github.com/users/{username}/repos?per_page=100&type=owner",
-            token=token,
-        )
-        if isinstance(repos, list):
-            own = [r for r in repos if not r.get("fork")]
-            stats["stars"] = sum(int(r.get("stargazers_count", 0)) for r in own)
-            counts: dict[str, int] = {}
-            for r in own:
-                lang = r.get("language")
-                if lang:
-                    counts[lang] = counts.get(lang, 0) + 1
-            total = sum(counts.values())
-            if total > 0:
-                top = sorted(counts.items(), key=lambda kv: kv[1], reverse=True)[:4]
-                stats["languages"] = [(k, max(1, round(v / total * 100))) for k, v in top]
+            stats["github_source"] = "github_rest"
     except (urllib.error.URLError, TimeoutError, ValueError):
         pass
 
-    # GraphQL for real 52-week contribution pulse (available inside GitHub Actions)
     if token:
         query = """
         query($login: String!) {
@@ -124,6 +104,7 @@ def fetch_github_stats(username: str) -> dict[str, Any]:
               contributionCalendar {
                 totalContributions
                 weeks {
+                  firstDay
                   contributionDays {
                     contributionCount
                   }
@@ -138,7 +119,7 @@ def fetch_github_stats(username: str) -> dict[str, Any]:
                 "https://api.github.com/graphql",
                 method="POST",
                 payload={"query": query, "variables": {"login": username}},
-                token=token,
+                headers=gh_headers,
             )
             if isinstance(gql, dict):
                 cal = (
@@ -150,319 +131,345 @@ def fetch_github_stats(username: str) -> dict[str, Any]:
                 weeks = cal.get("weeks", [])
                 if weeks:
                     weekly = [
-                        sum(d.get("contributionCount", 0) for d in w.get("contributionDays", []))
+                        sum(int(d.get("contributionCount", 0)) for d in w.get("contributionDays", []))
                         for w in weeks
                     ]
                     stats["weekly_series"] = weekly
                     stats["contributions_year"] = int(cal.get("totalContributions", sum(weekly)))
-                    # Compute current streak from flattened days
-                    days = [
-                        d.get("contributionCount", 0)
-                        for w in weeks
-                        for d in w.get("contributionDays", [])
-                    ]
-                    streak = 0
-                    for count in reversed(days):
-                        if count > 0:
-                            streak += 1
-                        elif streak > 0:
-                            break
-                    stats["active_streak"] = streak
-                    stats["source"] = "github_graphql"
+                    stats["github_source"] = "github_graphql"
+                    last_day = weeks[-1].get("firstDay")
+                    if last_day:
+                        stats["updated_at"] = str(last_day)
         except (urllib.error.URLError, TimeoutError, ValueError):
             pass
-
-    # Deterministic forge-pulse curve when running locally without a GraphQL token
-    if not stats["weekly_series"]:
-        rng = random.Random(f"{username}-{stats['public_repos']}")
-        series = []
-        base = max(2, stats["public_repos"] // 4)
-        for i in range(40):
-            wave = math.sin(i / 4.2) * 0.45 + 0.55
-            spike = 1.6 if i in (8, 17, 26, 33, 37) else 1.0
-            val = max(1, int(round((base * wave * spike) + rng.uniform(0, 4))))
-            series.append(val)
-        stats["weekly_series"] = series
 
     return stats
 
 
-def _ember_particles(count: int, seed: int, width: int, height: int) -> str:
-    rng = random.Random(seed)
-    els = []
-    colors = [PALETTE["crimson"], PALETTE["ember"], PALETTE["amber"], PALETTE["purple"]]
-    for idx in range(count):
-        cx = rng.uniform(28, width - 28)
-        start_y = rng.uniform(height - 32, height - 4)
-        r = rng.uniform(1.1, 2.7)
-        dur = rng.uniform(4.2, 8.5)
-        delay = -rng.uniform(0.0, dur)
-        drift = rng.uniform(-18, 18)
-        color = colors[idx % len(colors)]
-        els.append(
-            f'<circle cx="{cx:.1f}" cy="{start_y:.1f}" r="{r:.1f}" fill="{color}" opacity="0">'
-            f'<animate attributeName="cy" values="{start_y:.1f};{start_y - rng.uniform(75, 165):.1f}" '
-            f'dur="{dur:.1f}s" begin="{delay:.1f}s" repeatCount="indefinite"/>'
-            f'<animate attributeName="cx" values="{cx:.1f};{cx + drift:.1f}" '
-            f'dur="{dur:.1f}s" begin="{delay:.1f}s" repeatCount="indefinite"/>'
-            f'<animate attributeName="opacity" values="0;0.9;0.5;0" '
-            f'keyTimes="0;0.2;0.7;1" dur="{dur:.1f}s" begin="{delay:.1f}s" repeatCount="indefinite"/>'
-            f"</circle>"
+def fetch_leetcode_stats(lc_username: str, stats: dict[str, Any]) -> dict[str, Any]:
+    if not lc_username:
+        return stats
+    query = """
+    query($username: String!) {
+      matchedUser(username: $username) {
+        submitStatsGlobal {
+          acSubmissionNum {
+            difficulty
+            count
+          }
+        }
+      }
+    }
+    """
+    try:
+        res = _http_json(
+            "https://leetcode.com/graphql",
+            method="POST",
+            payload={"query": query, "variables": {"username": lc_username}},
+            headers={"Referer": f"https://leetcode.com/u/{lc_username}/"},
         )
-    return "\n    ".join(els)
+        if isinstance(res, dict):
+            rows = (
+                res.get("data", {})
+                .get("matchedUser", {})
+                .get("submitStatsGlobal", {})
+                .get("acSubmissionNum", [])
+            )
+            by_diff = {str(r.get("difficulty", "")): int(r.get("count", 0)) for r in rows}
+            if "All" in by_diff:
+                stats["leetcode_solved"] = by_diff["All"]
+                stats["leetcode_easy"] = by_diff.get("Easy", 0)
+                stats["leetcode_medium"] = by_diff.get("Medium", 0)
+                stats["leetcode_hard"] = by_diff.get("Hard", 0)
+    except (urllib.error.URLError, TimeoutError, ValueError):
+        pass
+    return stats
 
 
-def build_hero_svg(profile: dict[str, Any], stats: dict[str, Any]) -> str:
-    """Create assets/spartan-forge-banner.svg (900x240)."""
-    name = html.escape(profile["display_name"].upper())
-    motto = html.escape(profile["motto"])
-    subtitle = html.escape(profile["subtitle"])
-    host = html.escape(profile["terminal_host"])
-    repos = stats["public_repos"]
-    contrib = stats["contributions_year"]
-    badge_text = (
-        f"FORGE ACTIVE · {contrib:,} COMMITS / YR"
-        if contrib > 0
-        else f"FORGE ACTIVE · {repos} PUBLIC REPOS"
+def _meander_pattern_def(pattern_id: str = "meander", tile: int = 24) -> str:
+    """Authentic Greek key / meander motif drawn as a crisp repeating SVG pattern."""
+    # Single 24x14 unit stroke forming an interlocking Greek key
+    return f"""<pattern id="{pattern_id}" width="{tile}" height="14" patternUnits="userSpaceOnUse">
+      <path d="M 0 12 H 16 V 2 H 6 V 8 H 12 V 6 H 10" fill="none" stroke="{PALETTE['clay']}" stroke-width="1.35" stroke-opacity="0.55" stroke-linecap="square" stroke-linejoin="miter"/>
+      <path d="M 16 12 H 24" fill="none" stroke="{PALETTE['clay']}" stroke-width="1.35" stroke-opacity="0.55" stroke-linecap="square"/>
+    </pattern>"""
+
+
+def _olive_sprig(cx: float, cy: float, angle: float, flip: int = 1) -> str:
+    """Minimal Attic red-figure olive sprig curving gently around the vignette."""
+    leaves = []
+    for i in range(5):
+        t = i / 4.0
+        lx = -26 + t * 52
+        ly = -math.sin(t * math.pi) * 5 * flip
+        rot = (-32 + t * 30) * flip
+        leaves.append(
+            f'<ellipse cx="{lx:.1f}" cy="{ly - 5 * flip:.1f}" rx="5.5" ry="2.0" '
+            f'transform="rotate({rot:.1f} {lx:.1f} {ly - 5 * flip:.1f})" fill="{PALETTE["clay"]}" fill-opacity="0.62"/>'
+        )
+    return (
+        f'<g transform="translate({cx:.1f} {cy:.1f}) rotate({angle:.1f})">'
+        f'<path d="M -30 0 Q 0 {-9 * flip} 30 0" fill="none" stroke="{PALETTE["bronze"]}" stroke-width="1.15" stroke-opacity="0.65"/>'
+        f'{"".join(leaves)}'
+        f"</g>"
     )
-    ember_count = 26 if contrib > 400 else 20
-    embers = _ember_particles(ember_count, seed=42, width=900, height=240)
 
-    return f"""<svg xmlns="http://www.w3.org/2000/svg" width="900" height="240" viewBox="0 0 900 240" fill="none" role="img" aria-label="{name} — {motto}">
+
+def build_header_svg(profile: dict[str, Any]) -> str:
+    """Create assets/header.svg (900x246): Attic red-figure pottery header."""
+    name = html.escape(profile["display_name"])
+    eyebrow = html.escape(profile["eyebrow"].upper())
+    tagline = html.escape(profile["tagline"])
+    username = html.escape(profile["username"])
+
+    return f"""<svg xmlns="http://www.w3.org/2000/svg" width="900" height="246" viewBox="0 0 900 246" fill="none" role="img" aria-label="{name} — Greek pottery style header with Spartan shields and crested helmet">
   <defs>
-    <linearGradient id="bg" x1="0" y1="0" x2="900" y2="240" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#14151c"/>
-      <stop offset="55%" stop-color="#1e1f29"/>
-      <stop offset="100%" stop-color="#282a36"/>
-    </linearGradient>
-    <linearGradient id="forgeLine" x1="0" y1="0" x2="900" y2="0" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#bd93f9" stop-opacity="0"/>
-      <stop offset="28%" stop-color="#bd93f9"/>
-      <stop offset="60%" stop-color="#ff5555"/>
-      <stop offset="82%" stop-color="#ffb86c"/>
-      <stop offset="100%" stop-color="#ffb86c" stop-opacity="0"/>
-    </linearGradient>
-    <radialGradient id="forgeGlow" cx="72%" cy="96%" r="55%">
-      <stop offset="0%" stop-color="#ff5555" stop-opacity="0.28"/>
-      <stop offset="48%" stop-color="#bd93f9" stop-opacity="0.10"/>
-      <stop offset="100%" stop-color="#14151c" stop-opacity="0"/>
-    </radialGradient>
-    <linearGradient id="crestGrad" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0%" stop-color="#ffb86c"/>
-      <stop offset="50%" stop-color="#ff5555"/>
-      <stop offset="100%" stop-color="#bd93f9"/>
-    </linearGradient>
-    <filter id="softGlow" x="-30%" y="-30%" width="160%" height="160%">
-      <feGaussianBlur stdDeviation="4" result="blur"/>
-      <feMerge>
-        <feMergeNode in="blur"/>
-        <feMergeNode in="SourceGraphic"/>
-      </feMerge>
-    </filter>
-    <pattern id="grid" width="32" height="32" patternUnits="userSpaceOnUse">
-      <path d="M 32 0 L 0 0 0 32" fill="none" stroke="#44475a" stroke-opacity="0.22" stroke-width="0.7"/>
-    </pattern>
+    {_meander_pattern_def("meanderTop", 24)}
+    <clipPath id="cardClip">
+      <rect x="1" y="1" width="898" height="244" rx="10"/>
+    </clipPath>
   </defs>
 
-  <!-- Outer card -->
-  <rect x="1" y="1" width="898" height="238" rx="16" fill="url(#bg)" stroke="#44475a" stroke-width="1.5"/>
-  <rect x="1" y="1" width="898" height="238" rx="16" fill="url(#grid)"/>
-  <rect x="1" y="1" width="898" height="238" rx="16" fill="url(#forgeGlow)"/>
+  <!-- Vessel surface -->
+  <rect x="1" y="1" width="898" height="244" rx="10" fill="{PALETTE['slip']}" stroke="{PALETTE['rim']}" stroke-width="1.5"/>
 
-  <!-- Terminal top bar -->
-  <path d="M 1 17 Q 1 1 17 1 H 883 Q 899 1 899 17 V 38 H 1 Z" fill="#191a21" fill-opacity="0.92"/>
-  <line x1="1" y1="38" x2="899" y2="38" stroke="#44475a" stroke-width="1"/>
-  <circle cx="26" cy="20" r="5.5" fill="#ff5555"/>
-  <circle cx="46" cy="20" r="5.5" fill="#ffb86c"/>
-  <circle cx="66" cy="20" r="5.5" fill="#50fa7b"/>
-  <text x="90" y="24" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="12" fill="#6272a4">{host}: ~/spartan-forge</text>
+  <g clip-path="url(#cardClip)">
+    <!-- Subtle inner ceramic band -->
+    <rect x="0" y="34" width="900" height="178" fill="{PALETTE['slip_warm']}" fill-opacity="0.55"/>
 
-  <!-- Live status pill -->
-  <rect x="646" y="9" width="232" height="21" rx="10.5" fill="#282a36" stroke="#ff5555" stroke-opacity="0.55"/>
-  <circle cx="661" cy="19.5" r="3.5" fill="#ff6e40">
-    <animate attributeName="opacity" values="1;0.35;1" dur="2.1s" repeatCount="indefinite"/>
-  </circle>
-  <text x="673" y="23.5" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="10.5" font-weight="600" fill="#f8f8f2" letter-spacing="0.4">{badge_text}</text>
+    <!-- Top & bottom Greek key meander borders -->
+    <line x1="0" y1="14" x2="900" y2="14" stroke="{PALETTE['rim']}" stroke-width="0.9" stroke-opacity="0.7"/>
+    <rect x="0" y="16" width="900" height="14" fill="url(#meanderTop)"/>
+    <line x1="0" y1="33" x2="900" y2="33" stroke="{PALETTE['rim']}" stroke-width="0.9" stroke-opacity="0.7"/>
 
-  <!-- Animated rising embers -->
-  <g>
-    {embers}
+    <line x1="0" y1="213" x2="900" y2="213" stroke="{PALETTE['rim']}" stroke-width="0.9" stroke-opacity="0.7"/>
+    <rect x="0" y="216" width="900" height="14" fill="url(#meanderTop)"/>
+    <line x1="0" y1="232" x2="900" y2="232" stroke="{PALETTE['rim']}" stroke-width="0.9" stroke-opacity="0.7"/>
+
+    <!-- Left: editorial serif typography -->
+    <g transform="translate(52, 92)">
+      <text x="0" y="0" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11" letter-spacing="2.4" fill="{PALETTE['clay_bright']}">{eyebrow}</text>
+      <text x="0" y="50" font-family="Georgia, 'Iowan Old Style', 'Palatino Linotype', 'Times New Roman', serif" font-size="46" font-weight="700" letter-spacing="0.5" fill="{PALETTE['cream']}">{name}</text>
+      <text x="0" y="80" font-family="Georgia, 'Iowan Old Style', 'Times New Roman', serif" font-style="italic" font-size="16" fill="{PALETTE['ochre']}">{tagline}</text>
+      <line x1="0" y1="98" x2="54" y2="98" stroke="{PALETTE['clay']}" stroke-width="1.4"/>
+      <text x="66" y="102" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11.5" fill="{PALETTE['ochre']}" fill-opacity="0.85">@{username}</text>
+    </g>
+
+    <!-- Right: Attic red-figure Spartan frieze (two quiet flanking shields + center crested helm & Lambda aspis) -->
+    <g transform="translate(698, 124)">
+      <!-- Subtle terracotta sun/amphora halo ring -->
+      <circle cx="0" cy="0" r="76" fill="none" stroke="{PALETTE['rim']}" stroke-width="0.9" stroke-opacity="0.5" stroke-dasharray="2 5"/>
+      <circle cx="0" cy="0" r="64" fill="{PALETTE['clay']}" fill-opacity="0.06"/>
+
+      <!-- Symmetrical upright dory spears tucked inside the meander borders -->
+      <line x1="-66" y1="-64" x2="-66" y2="74" stroke="{PALETTE['bronze']}" stroke-width="2.0" stroke-opacity="0.82"/>
+      <path d="M -66 -79 L -71.5 -61 L -66 -57 L -60.5 -61 Z" fill="{PALETTE['clay_bright']}"/>
+      <polygon points="-66,79 -68.2,72 -63.8,72" fill="{PALETTE['rim']}"/>
+
+      <line x1="66" y1="-64" x2="66" y2="74" stroke="{PALETTE['bronze']}" stroke-width="2.0" stroke-opacity="0.82"/>
+      <path d="M 66 -79 L 60.5 -61 L 66 -57 L 71.5 -61 Z" fill="{PALETTE['clay_bright']}"/>
+      <polygon points="66,79 63.8,72 68.2,72" fill="{PALETTE['rim']}"/>
+
+      <!-- Left & right flanking shields (reserved slots 1 & 3) -->
+      <g transform="translate(-100, 12) scale(0.7)" opacity="0.72">
+        <circle cx="0" cy="0" r="38" fill="{PALETTE['slip']}" stroke="{PALETTE['bronze']}" stroke-width="3.2"/>
+        <circle cx="0" cy="0" r="30" fill="none" stroke="{PALETTE['clay']}" stroke-width="1.2" stroke-opacity="0.62"/>
+        <circle cx="0" cy="0" r="10" fill="none" stroke="{PALETTE['ochre']}" stroke-width="1.2" stroke-opacity="0.5" stroke-dasharray="3 3"/>
+      </g>
+
+      <g transform="translate(100, 12) scale(0.7)" opacity="0.72">
+        <circle cx="0" cy="0" r="38" fill="{PALETTE['slip']}" stroke="{PALETTE['bronze']}" stroke-width="3.2"/>
+        <circle cx="0" cy="0" r="30" fill="none" stroke="{PALETTE['clay']}" stroke-width="1.2" stroke-opacity="0.62"/>
+        <circle cx="0" cy="0" r="10" fill="none" stroke="{PALETTE['ochre']}" stroke-width="1.2" stroke-opacity="0.5" stroke-dasharray="3 3"/>
+      </g>
+
+      <!-- Gentle olive sprigs tucked cleanly above the flanking shields -->
+      {_olive_sprig(-100, -34, -22, 1)}
+      {_olive_sprig(100, -34, 22, 1)}
+
+      <!-- Classical front-facing Corinthian crest rising cleanly behind the center shield -->
+      <g transform="translate(0, -40)">
+        <!-- Tall upright arched horsehair plume -->
+        <path d="M -28 -22 C -26 -40 26 -40 28 -22 C 20 -18 14 -16 8 -14 L -8 -14 C -14 -16 -20 -18 -28 -22 Z" fill="{PALETTE['clay']}" stroke="{PALETTE['cream']}" stroke-width="0.85" stroke-opacity="0.4"/>
+        <!-- Fine comb lines on crest -->
+        <path d="M -18 -33 L -15 -18 M -9 -36 L -7 -16 M 0 -37 L 0 -15 M 9 -36 L 7 -16 M 18 -33 L 15 -18" fill="none" stroke="{PALETTE['slip']}" stroke-width="1.0" stroke-opacity="0.48"/>
+        <!-- Crest holder stalk -->
+        <rect x="-4" y="-16" width="8" height="7" rx="1.5" fill="{PALETTE['bronze']}"/>
+        <!-- Helmet crown (matte Attic red-clay) -->
+        <path d="M -19 16 C -21 -6 -13 -13 0 -13 C 13 -13 21 -6 19 16 L 13 26 L 3 20 L 0 26 L -3 20 L -13 26 Z" fill="{PALETTE['clay_bright']}" fill-opacity="0.92" stroke="{PALETTE['slip']}" stroke-width="1.3"/>
+        <!-- Dark eye slits & narrow nasal guard -->
+        <path d="M -13 3 L -4 6 L -5 10 L -14 8 Z" fill="{PALETTE['slip']}"/>
+        <path d="M 13 3 L 4 6 L 5 10 L 14 8 Z" fill="{PALETTE['slip']}"/>
+        <rect x="-1.6" y="3" width="3.2" height="12" fill="{PALETTE['slip_warm']}"/>
+      </g>
+
+      <!-- Center Spartan aspis shield with Lambda (Λ) -->
+      <g transform="translate(0, 22)">
+        <circle cx="0" cy="0" r="45" fill="{PALETTE['slip']}" stroke="{PALETTE['bronze']}" stroke-width="4.4"/>
+        <circle cx="0" cy="0" r="38" fill="{PALETTE['clay']}" fill-opacity="0.92"/>
+        <circle cx="0" cy="0" r="33" fill="none" stroke="{PALETTE['slip']}" stroke-width="1.4" stroke-opacity="0.72"/>
+        <!-- Rivet dots around the bronze rim -->
+        {"".join(
+            f'<circle cx="{41.5 * math.cos(a):.1f}" cy="{41.5 * math.sin(a):.1f}" r="1.2" fill="{PALETTE["cream"]}" fill-opacity="0.7"/>'
+            for a in [i * math.pi / 6 for i in range(12)]
+        )}
+        <!-- Crisp Attic Lambda -->
+        <path d="M -17 18 L 0 -21 L 17 18" fill="none" stroke="{PALETTE['slip']}" stroke-width="7.0" stroke-linecap="butt" stroke-linejoin="miter"/>
+        <path d="M -21 18 H -10 M 10 18 H 21" fill="none" stroke="{PALETTE['slip']}" stroke-width="3.0" stroke-linecap="square"/>
+      </g>
+    </g>
   </g>
-
-  <!-- Subtle Spartan Lambda / Shield geometric emblem -->
-  <g transform="translate(718, 62)" opacity="0.92">
-    <path d="M 65 4 L 122 24 V 74 C 122 110 96 134 65 148 C 34 134 8 110 8 74 V 24 Z" fill="#14151c" fill-opacity="0.65" stroke="url(#crestGrad)" stroke-width="2.2" filter="url(#softGlow)"/>
-    <path d="M 65 18 L 110 34 V 72 C 110 100 90 120 65 133 C 40 120 20 100 20 72 V 34 Z" fill="none" stroke="#44475a" stroke-width="1" stroke-dasharray="4 4"/>
-    <!-- Stylized Spartan Lambda (Λ) -->
-    <path d="M 38 106 L 65 42 L 92 106" fill="none" stroke="url(#crestGrad)" stroke-width="6.5" stroke-linecap="round" stroke-linejoin="round"/>
-    <path d="M 52 84 H 78" fill="none" stroke="#ffb86c" stroke-width="2.5" stroke-linecap="round" opacity="0.85"/>
-    <circle cx="65" cy="42" r="3.5" fill="#ffb86c">
-      <animate attributeName="r" values="3.5;5.2;3.5" dur="2.6s" repeatCount="indefinite"/>
-      <animate attributeName="opacity" values="0.9;0.5;0.9" dur="2.6s" repeatCount="indefinite"/>
-    </circle>
-  </g>
-
-  <!-- Hero typography -->
-  <g transform="translate(46, 86)">
-    <text x="0" y="0" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="12.5" fill="#bd93f9" font-weight="600">$ whoami</text>
-    <text x="0" y="42" font-family="ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, sans-serif" font-size="40" font-weight="800" letter-spacing="1.4" fill="#f8f8f2">{name}</text>
-    <text x="0" y="72" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="14" fill="#ffb86c">“{motto}”</text>
-    <text x="0" y="100" font-family="ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, sans-serif" font-size="13.5" fill="#8be9fd" letter-spacing="0.4">{subtitle}</text>
-  </g>
-
-  <!-- Glowing forge horizon line -->
-  <line x1="20" y1="224" x2="880" y2="224" stroke="url(#forgeLine)" stroke-width="2.5" filter="url(#softGlow)"/>
 </svg>
 """
 
 
-def build_telemetry_svg(profile: dict[str, Any], stats: dict[str, Any]) -> str:
-    """Create assets/dracula-telemetry.svg (900x280) with live stats, languages & pulse wave."""
-    series: list[int] = stats["weekly_series"]
-    n = max(len(series), 2)
+def _month_labels(n_weeks: int, end_date_str: str) -> list[tuple[int, str]]:
+    """Compute month tick positions (week_index, 'Jan') across the series without crowding."""
+    try:
+        end_date = dt.date.fromisoformat(end_date_str[:10])
+    except ValueError:
+        end_date = dt.date.today()
+    labels: list[tuple[int, str]] = []
+    last_month = None
+    last_idx = -99
+    for i in range(n_weeks):
+        wk_date = end_date - dt.timedelta(weeks=(n_weeks - 1 - i))
+        if wk_date.month != last_month:
+            # Avoid overlapping adjacent labels (e.g. Dec + Jan on weeks 0 & 1)
+            if i < n_weeks - 2 and (i - last_idx) >= 3:
+                labels.append((i, wk_date.strftime("%b")))
+                last_idx = i
+            last_month = wk_date.month
+    return labels
+
+
+def build_spears_svg(profile: dict[str, Any], stats: dict[str, Any]) -> str:
+    """Create assets/spears.svg (900x208): 52+ weeks of GitHub contributions as upright Spartan spears."""
+    series: list[int] = [max(0, int(v)) for v in (stats.get("weekly_series") or [0] * 52)]
+    if len(series) < 2:
+        series = [0] * 52
+    n = len(series)
     max_v = max(max(series), 1)
+    contrib = int(stats.get("contributions_year", sum(series)))
+    repos = int(stats.get("public_repos", 0))
+    lc_solved = int(stats.get("leetcode_solved", 0))
 
-    # Sparkline area dimensions (right panel)
-    gx, gy, gw, gh = 452, 66, 408, 126
-    pts = []
-    for i, v in enumerate(series):
-        px = gx + (i / (n - 1)) * gw
-        py = gy + gh - (v / max_v) * (gh - 14) - 4
-        pts.append((px, py))
+    left_pad = 44
+    right_pad = 44
+    usable_w = 900 - left_pad - right_pad
+    step = usable_w / max(n - 1, 1)
+    base_y = 158
+    max_h = 98
 
-    line_d = " ".join(f"{'M' if i == 0 else 'L'} {x:.1f} {y:.1f}" for i, (x, y) in enumerate(pts))
-    area_d = f"{line_d} L {gx + gw:.1f} {gy + gh:.1f} L {gx:.1f} {gy + gh:.1f} Z"
-
-    # Subtle glowing nodes on peaks
-    peak_nodes = []
-    for i, (x, y) in enumerate(pts):
-        if i in (0, len(pts) - 1) or (
-            0 < i < len(pts) - 1 and series[i] >= series[i - 1] and series[i] >= series[i + 1] and series[i] >= max_v * 0.72
-        ):
-            color = PALETTE["amber"] if series[i] >= max_v * 0.85 else PALETTE["crimson"]
-            peak_nodes.append(
-                f'<circle cx="{x:.1f}" cy="{y:.1f}" r="3.4" fill="{color}" filter="url(#pGlow)">'
-                f'<animate attributeName="r" values="3.0;4.6;3.0" dur="{2.2 + (i % 3) * 0.6:.1f}s" repeatCount="indefinite"/>'
-                f"</circle>"
+    spears: list[str] = []
+    for i, val in enumerate(series):
+        x = left_pad + i * step
+        if val <= 0:
+            # Quiet week: low bronze butt-spike socket resting on the ground line
+            spears.append(
+                f'<line x1="{x:.1f}" y1="{base_y - 5}" x2="{x:.1f}" y2="{base_y}" '
+                f'stroke="{PALETTE["umber"]}" stroke-width="2" stroke-linecap="round"/>'
             )
+            continue
 
-    # Horizontal language bars (bottom right)
-    lang_els = []
-    bar_x = 452
-    bar_y = 228
-    bar_total_w = 408
-    cursor = bar_x
-    legend_x = bar_x
-    total_pct = max(sum(p for _, p in stats["languages"]), 1)
-    for lang, pct in stats["languages"]:
-        w = max(8, (pct / total_pct) * bar_total_w)
-        col = LANG_COLORS.get(lang, PALETTE["purple"])
-        lang_els.append(
-            f'<rect x="{cursor:.1f}" y="{bar_y}" width="{w - 2:.1f}" height="8" rx="4" fill="{col}"/>'
+        # Square-root scaling keeps single-commit weeks visible alongside burst weeks
+        ratio = math.sqrt(val / max_v)
+        shaft_h = 18 + ratio * (max_h - 18)
+        tip_y = base_y - shaft_h
+        is_peak = val >= max_v * 0.5
+        head_color = PALETTE["clay_bright"] if is_peak else PALETTE["clay"] if val >= 3 else PALETTE["ochre"]
+        shaft_color = PALETTE["bronze"] if is_peak else PALETTE["ochre"]
+        shaft_opacity = 0.92 if is_peak else 0.72
+        head_w = 3.8 if is_peak else 3.1
+        head_h = 11.5 if is_peak else 9.0
+
+        spears.append(
+            f'<g>'
+            f'<title>Week {i + 1}: {val} contribution{"s" if val != 1 else ""}</title>'
+            # Ground butt-spike (sauroter)
+            f'<polygon points="{x:.1f},{base_y + 2} {x - 1.6:.1f},{base_y - 2} {x + 1.6:.1f},{base_y - 2}" fill="{PALETTE["rim"]}"/>'
+            # Shaft
+            f'<line x1="{x:.1f}" y1="{base_y - 2}" x2="{x:.1f}" y2="{tip_y + head_h - 1:.1f}" '
+            f'stroke="{shaft_color}" stroke-width="1.9" stroke-opacity="{shaft_opacity}"/>'
+            # Subtle leather grip ring
+            f'<line x1="{x - 1.8:.1f}" y1="{base_y - 11}" x2="{x + 1.8:.1f}" y2="{base_y - 11}" '
+            f'stroke="{PALETTE["cream"]}" stroke-width="0.9" stroke-opacity="0.35"/>'
+            # Leaf-shaped spearhead
+            f'<path d="M {x:.1f} {tip_y:.1f} '
+            f'L {x - head_w:.1f} {tip_y + head_h * 0.62:.1f} '
+            f'L {x:.1f} {tip_y + head_h:.1f} '
+            f'L {x + head_w:.1f} {tip_y + head_h * 0.62:.1f} Z" '
+            f'fill="{head_color}"/>'
+            f"</g>"
         )
-        cursor += w
-        label = html.escape(f"{lang} {pct}%")
-        lang_els.append(
-            f'<circle cx="{legend_x + 4:.1f}" cy="{bar_y + 24}" r="3.5" fill="{col}"/>'
-            f'<text x="{legend_x + 12:.1f}" y="{bar_y + 28}" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="10.5" fill="#f8f8f2">{label}</text>'
+
+    month_els = []
+    for idx, label in _month_labels(n, str(stats.get("updated_at", ""))):
+        mx = left_pad + idx * step
+        month_els.append(
+            f'<line x1="{mx:.1f}" y1="{base_y + 2}" x2="{mx:.1f}" y2="{base_y + 6}" stroke="{PALETTE["rim"]}" stroke-width="0.9"/>'
+            f'<text x="{mx:.1f}" y="{base_y + 18}" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="9.5" fill="{PALETTE["ochre"]}" fill-opacity="0.78">{html.escape(label)}</text>'
         )
-        legend_x += max(82, len(label) * 7.2 + 22)
 
-    handle = html.escape(profile["username"])
-    location = html.escape(profile["location"])
-    contrib_label = (
-        f"{stats['contributions_year']:,} (last 12 mo)"
-        if stats["contributions_year"] > 0
-        else "synced via Actions"
-    )
-    streak_label = (
-        f"{stats['active_streak']} day(s)" if stats["active_streak"] > 0 else "tracked daily"
-    )
-    pulse_note = (
-        "LIVE CONTRIBUTION PULSE · GRAPHQL"
-        if stats["source"] == "github_graphql"
-        else "FORGE PULSE · RUN ACTION FOR GRAPHQL"
-    )
+    right_parts = [f"{contrib:,} contributions", f"{repos} public repos"]
+    if lc_solved > 0:
+        right_parts.append(f"{lc_solved} LeetCode solved")
+    summary = " · ".join(right_parts)
 
-    return f"""<svg xmlns="http://www.w3.org/2000/svg" width="900" height="284" viewBox="0 0 900 284" fill="none" role="img" aria-label="Dracula Terminal Telemetry for {handle}">
-  <defs>
-    <linearGradient id="tBg" x1="0" y1="0" x2="900" y2="284" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#191a21"/>
-      <stop offset="100%" stop-color="#21222c"/>
-    </linearGradient>
-    <linearGradient id="pulseStroke" x1="{gx}" y1="0" x2="{gx + gw}" y2="0" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#bd93f9"/>
-      <stop offset="52%" stop-color="#ff5555"/>
-      <stop offset="100%" stop-color="#ffb86c"/>
-    </linearGradient>
-    <linearGradient id="pulseArea" x1="0" y1="{gy}" x2="0" y2="{gy + gh}" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#ff5555" stop-opacity="0.34"/>
-      <stop offset="65%" stop-color="#bd93f9" stop-opacity="0.10"/>
-      <stop offset="100%" stop-color="#191a21" stop-opacity="0"/>
-    </linearGradient>
-    <filter id="pGlow" x="-40%" y="-40%" width="180%" height="180%">
-      <feGaussianBlur stdDeviation="2.5" result="blur"/>
-      <feMerge>
-        <feMergeNode in="blur"/>
-        <feMergeNode in="SourceGraphic"/>
-      </feMerge>
-    </filter>
-  </defs>
+    return f"""<svg xmlns="http://www.w3.org/2000/svg" width="900" height="208" viewBox="0 0 900 208" fill="none" role="img" aria-label="GitHub contributions over the past year drawn as one Spartan spear per week: {summary}">
+  <rect x="1" y="1" width="898" height="206" rx="10" fill="{PALETTE['slip']}" stroke="{PALETTE['rim']}" stroke-width="1.5"/>
 
-  <rect x="1" y="1" width="898" height="282" rx="16" fill="url(#tBg)" stroke="#44475a" stroke-width="1.5"/>
+  <!-- Top header row -->
+  <text x="44" y="34" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="10.5" letter-spacing="1.6" fill="{PALETTE['clay_bright']}">PAST YEAR · ONE SPEAR PER WEEK</text>
+  <text x="856" y="34" text-anchor="end" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="10.5" fill="{PALETTE['cream']}" fill-opacity="0.9">{html.escape(summary)}</text>
+  <line x1="44" y1="46" x2="856" y2="46" stroke="{PALETTE['umber']}" stroke-width="1"/>
 
-  <!-- Left panel: Dracula neofetch -->
-  <rect x="20" y="20" width="404" height="244" rx="12" fill="#282a36" stroke="#44475a" stroke-width="1"/>
-  <text x="40" y="48" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="13" font-weight="700" fill="#50fa7b">$ neofetch --spartan</text>
-  <line x1="40" y1="60" x2="404" y2="60" stroke="#44475a" stroke-width="1"/>
+  <!-- Subtle horizontal guide for scale -->
+  <line x1="44" y1="{base_y - max_h * 0.5:.1f}" x2="856" y2="{base_y - max_h * 0.5:.1f}" stroke="{PALETTE['umber']}" stroke-width="0.75" stroke-dasharray="2 6" stroke-opacity="0.7"/>
 
-  <g font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="12.2">
-    <text x="40" y="88" fill="#bd93f9">handle</text>      <text x="150" y="88" fill="#f8f8f2">@{handle}</text>
-    <text x="40" y="114" fill="#bd93f9">location</text>   <text x="150" y="114" fill="#f8f8f2">{location}</text>
-    <text x="40" y="140" fill="#bd93f9">public_repos</text><text x="150" y="140" fill="#8be9fd" font-weight="700">{stats['public_repos']}</text>
-    <text x="40" y="166" fill="#bd93f9">stars</text>      <text x="150" y="166" fill="#ffb86c" font-weight="700">{stats['stars']}</text>
-    <text x="40" y="192" fill="#bd93f9">followers</text>  <text x="150" y="192" fill="#50fa7b" font-weight="700">{stats['followers']}</text>
-    <text x="40" y="218" fill="#bd93f9">commits</text>    <text x="150" y="218" fill="#ff79c6">{contrib_label}</text>
-    <text x="40" y="244" fill="#bd93f9">streak</text>     <text x="150" y="244" fill="#ff6e40">{streak_label}</text>
+  <!-- Spears -->
+  <g>
+    {"".join(spears)}
   </g>
 
-  <!-- Right panel: Animated forge activity waveform -->
-  <rect x="438" y="20" width="442" height="244" rx="12" fill="#282a36" stroke="#44475a" stroke-width="1"/>
-  <text x="454" y="46" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11.2" font-weight="700" fill="#ffb86c" letter-spacing="0.4">{pulse_note}</text>
+  <!-- Ground baseline -->
+  <line x1="36" y1="{base_y + 1.5}" x2="864" y2="{base_y + 1.5}" stroke="{PALETTE['rim']}" stroke-width="1.3"/>
 
-  <!-- Subtle horizontal gridlines -->
-  <line x1="{gx}" y1="{gy}" x2="{gx + gw}" y2="{gy}" stroke="#44475a" stroke-opacity="0.45" stroke-dasharray="3 4"/>
-  <line x1="{gx}" y1="{gy + gh * 0.5:.1f}" x2="{gx + gw}" y2="{gy + gh * 0.5:.1f}" stroke="#44475a" stroke-opacity="0.45" stroke-dasharray="3 4"/>
-  <line x1="{gx}" y1="{gy + gh}" x2="{gx + gw}" y2="{gy + gh}" stroke="#44475a" stroke-opacity="0.7"/>
+  <!-- Month ticks -->
+  <g>
+    {"".join(month_els)}
+  </g>
 
-  <!-- Pulse fill + glowing stroke -->
-  <path d="{area_d}" fill="url(#pulseArea)"/>
-  <path d="{line_d}" fill="none" stroke="url(#pulseStroke)" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" filter="url(#pGlow)"/>
-
-  <!-- Animated peak embers -->
-  {"".join(peak_nodes)}
-
-  <!-- Top languages breakdown -->
-  <text x="454" y="218" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="10.5" fill="#6272a4">TOP LANGUAGES (OWN PUBLIC REPOS)</text>
-  {"".join(lang_els)}
+  <!-- Quiet bottom legend -->
+  <g transform="translate(734, 193)" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="9" fill="{PALETTE['ochre']}" fill-opacity="0.78">
+    <line x1="0" y1="-6" x2="0" y2="0" stroke="{PALETTE['umber']}" stroke-width="2" stroke-linecap="round"/>
+    <text x="6" y="0">0</text>
+    <path d="M 32 -8 L 29.4 -2.5 L 32 0 L 34.6 -2.5 Z" fill="{PALETTE['ochre']}"/>
+    <text x="39" y="0">low</text>
+    <path d="M 74 -9.5 L 70.6 -3 L 74 0 L 77.4 -3 Z" fill="{PALETTE['clay_bright']}"/>
+    <text x="82" y="0">peak</text>
+  </g>
 </svg>
 """
 
 
 def main() -> None:
     profile = json.loads(PROFILE_PATH.read_text(encoding="utf-8"))
-    stats = fetch_github_stats(profile["username"])
+    stats = load_cached_stats()
+    stats = fetch_github_stats(profile["username"], stats)
+    stats = fetch_leetcode_stats(profile.get("leetcode_username", ""), stats)
+
     ASSETS_DIR.mkdir(parents=True, exist_ok=True)
+    STATS_CACHE_PATH.parent.mkdir(parents=True, exist_ok=True)
 
-    hero_svg = build_hero_svg(profile, stats)
-    tel_svg = build_telemetry_svg(profile, stats)
+    (ASSETS_DIR / "header.svg").write_text(build_header_svg(profile), encoding="utf-8")
+    (ASSETS_DIR / "spears.svg").write_text(build_spears_svg(profile, stats), encoding="utf-8")
+    STATS_CACHE_PATH.write_text(json.dumps(stats, indent=2) + "\n", encoding="utf-8")
 
-    (ASSETS_DIR / "spartan-forge-banner.svg").write_text(hero_svg, encoding="utf-8")
-    (ASSETS_DIR / "dracula-telemetry.svg").write_text(tel_svg, encoding="utf-8")
     print(
-        f"Generated SVGs using source={stats['source']} "
-        f"(repos={stats['public_repos']}, followers={stats['followers']}, stars={stats['stars']}, "
-        f"contributions={stats['contributions_year']})"
+        f"Generated header.svg & spears.svg "
+        f"(github={stats['github_source']}, repos={stats['public_repos']}, "
+        f"contributions={stats['contributions_year']}, leetcode={stats['leetcode_solved']})"
     )
 
 
