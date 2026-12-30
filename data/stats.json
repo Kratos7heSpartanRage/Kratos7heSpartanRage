@@ -1,9 +1,9 @@
 {
-  "updated_at": "2026-12-29",
-  "github_source": "github_rest",
+  "updated_at": "2026-12-27",
+  "github_source": "github_graphql",
   "public_repos": 19,
   "followers": 9,
-  "contributions_year": 137,
+  "contributions_year": 171,
   "weekly_series": [
     0,
     0,
@@ -46,7 +46,7 @@
     0,
     1,
     8,
-    1,
+    2,
     2,
     38,
     19,
@@ -57,7 +57,7 @@
     0,
     32,
     3,
-    11
+    44
   ],
   "leetcode_solved": 51,
   "leetcode_easy": 37,
